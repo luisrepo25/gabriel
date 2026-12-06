@@ -96,7 +96,8 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 0. Arranque con Docker | hecha | `fase 0: proyecto base dockerizado` |
 | 1. Base de datos | hecha | `fase 1: base de datos, modelos y seeders` |
 | 2. Proyecto raíz (ML y API) | hecha | `fase 2: modelo y servicio de predicción` (tag `base-v1.0`) |
-| 3 a 8 | pendientes (siguiente: fase 3) | |
+| 3. Infraestructura del agente | hecha | `fase 3: infraestructura del agente` |
+| 4 a 8 | pendientes (siguiente: fase 4) | |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -124,6 +125,17 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - `PREDICTION_API_URL` queda en `http://localhost:8000/api/v1/predict`: dentro del contenedor `localhost:8000` es el propio servidor.
 - Los mensajes de validación en español están en `lang/es/validation.php` (solo las reglas que usamos; agrega las que falten).
 - Las pruebas de ML entrenan un modelo real en `storage/app/models/testing/` y lo borran al terminar (`tests/Concerns/TrainsModel.php`).
+
+**Fase 3**
+- Para probar con Groq en vivo (desde la fase 5) cada quien pone en su `.env`: `LLM_PROVIDER=groq`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=<modelo de console.groq.com/docs/models>` y `LLM_API_KEY=<su clave>`. La clave solo vive en `.env` (no se versiona) y nunca se escribe en `agent_steps` ni en los mensajes de error. Las pruebas usan `Http::fake()` y no necesitan clave. Tras cambiar `.env`: `docker compose restart app`.
+- `LlmClient` (`app/Services/Llm/`) habla el formato `/chat/completions` (compatible con OpenAI), así que sirve con cualquier proveedor con ese formato. `text()` y `json()` devuelven un `LlmResult` (contenido, `data`, tokens, ms, intentos).
+- `json($system, $user, $schemaHint)`: `$schemaHint` son **reglas del Validator de Laravel** (ver `Prompts::routerSchema()`, etc.). Pide `response_format: json_object`, acepta JSON dentro de bloques ```json y, si no es JSON o no cumple las reglas, reintenta **una vez** diciéndole al modelo qué falló; si vuelve a fallar lanza `LlmInvalidOutputException`.
+- Dos reintentos distintos: de transporte (timeout, 429, 5xx: una vez, espera `LLM_RETRY_DELAY_MS`) y de JSON inválido (una vez). Los 4xx (clave inválida, modelo inexistente) no se reintentan. Los tokens se suman entre intentos, incluso cuando falla.
+- Excepciones: `LlmConfigurationException` (falta algo en `.env`, falla antes de hacer la petición), `LlmRequestException`, `LlmInvalidOutputException`; todas extienden `LlmException` y traen los tokens gastados.
+- `AgentLogger`: una instancia por ejecución. `start($mensajeUsuario)`, `setRoute()`, `llm()` y `tool()` (envuelven la llamada, miden tiempo y registran también los errores, y relanzan), `record()` para decisiones y validaciones, y `finish($status, $respuesta, $error, $toolCalls)`. Enmascara claves sensibles (`api_key`, `authorization`, `token`, `password`...) a cualquier profundidad. `tool()` enlaza el paso a la predicción si la salida trae `prediction_id`.
+- `AgentLimits::consume()` va **justo antes** de cada herramienta; lanza `ToolLimitExceeded` en la llamada número `AGENT_MAX_TOOL_CALLS + 1` (por defecto, la cuarta). El orquestador (fase 4 y 5) debe convertir eso en `status = limit_reached` y pasar `$limits->count()` a `finish()`.
+- `Prompts` incluye router, extracción de variables, consultas al reglamento (ruta documental y de riesgo) y redacción de respuestas. `featuresSchema()` valida solo forma y tipo (admite `null` = dato faltante); los **rangos** (`study_time` 1 a 4, etc.) se validan aparte, antes de llamar al modelo, en la fase 5. Una prueba comprueba que los ejemplos JSON de los prompts cumplen su propio esquema.
+- Configuración en `config/llm.php` y `config/agent.php` (`AGENT_MAX_TOOL_CALLS`, umbral de confianza 0.6, largo máximo del mensaje 1000).
 
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
@@ -155,10 +167,10 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Commit y **tag `base-v1.0`**: esta es la "versión del proyecto base" que pide el enunciado.
 
 ### Fase 3: Infraestructura del agente
-- [ ] `LlmClient::json(string $system, string $user, array $schemaHint)` y `LlmClient::text(...)`, con timeout, un reintento y conteo de tokens.
-- [ ] `AgentLogger`: abre `agent_runs`, agrega `agent_steps` con `pattern`, `type`, `name`, `input`, `output`, `duration_ms`, y cierra la ejecución.
-- [ ] `AgentLimits`: cuenta llamadas a herramientas y lanza `ToolLimitExceeded`.
-- [ ] Prompts centralizados en `Prompts.php`, en español, con ejemplos de salida JSON.
+- [x] `LlmClient::json(string $system, string $user, array $schemaHint)` y `LlmClient::text(...)`, con timeout, un reintento y conteo de tokens.
+- [x] `AgentLogger`: abre `agent_runs`, agrega `agent_steps` con `pattern`, `type`, `name`, `input`, `output`, `duration_ms`, y cierra la ejecución.
+- [x] `AgentLimits`: cuenta llamadas a herramientas y lanza `ToolLimitExceeded`.
+- [x] Prompts centralizados en `Prompts.php`, en español, con ejemplos de salida JSON.
 
 ### Fase 4: Patrón Router y especialistas
 - [ ] `IntentRouter` con las 4 intenciones; si `confidence < 0.6`, pide aclaración (`ask_info`).
