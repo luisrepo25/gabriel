@@ -158,7 +158,7 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 | `app` | PHP 8.3 CLI + pdo_pgsql, intl, zip, bcmath + Composer 2 | 8000 | código montado en `/var/www/html`, corre como el UID del host |
 | `db` | postgres:16-alpine | 5433 | usuario/clave/base: `riesgo` / `riesgo` / `riesgo_academico`; datos en el volumen `pgdata` |
 
-- El script `database/sql/schema-postgres.sql` se ejecuta **solo la primera vez** que se crea el volumen. Desde la fase 1 mandan las migraciones: usa `migrate:fresh --seed` (borra y recrea todo, así no choca con las tablas del script).
+- El script `database/sql/schema-postgres.sql` es solo referencia: ya no se monta en el contenedor `db` (desde la fase 1 mandan las migraciones). Con la base vacía, `migrate:fresh --seed` crea todo. Nota: en Laravel 13 `migrate:fresh` solo borra tablas si ya existe la tabla `migrations`, por eso el script no debe cargarse automáticamente.
 - Para empezar la base desde cero: `docker compose down -v && docker compose up -d`.
 - Las variables `DB_*` del `docker-compose.yml` tienen prioridad sobre las del `.env`.
 - Ejecuta **todos** los comandos de PHP, Composer y Artisan dentro del contenedor, nunca en el host.

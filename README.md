@@ -1,3 +1,18 @@
+# Asistente de Riesgo Académico
+
+Requisito único: Docker Desktop. Todo se ejecuta con `docker compose exec app ...`.
+
+```bash
+docker compose up -d --build
+docker compose exec app php artisan migrate:fresh --seed   # crea el esquema y carga datos de demo
+docker compose exec app php artisan test                   # usa la base riesgo_academico_test
+```
+
+Usuarios de demo (contraseña `password`): `admin@demo.test`, `tutor@demo.test`, `estudiante@demo.test`.
+La documentación completa llega en la fase 8.
+
+---
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">
