@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\Ml\FeatureRules;
 use Illuminate\Foundation\Http\FormRequest;
 
 class PredictRequest extends FormRequest
@@ -14,12 +15,7 @@ class PredictRequest extends FormRequest
     /** Rangos del dataset UCI (ver CLAUDE.md §2). */
     public function rules(): array
     {
-        return [
-            'study_time' => ['required', 'integer', 'between:1,4'],
-            'failures' => ['required', 'integer', 'between:0,4'],
-            'absences' => ['required', 'integer', 'between:0,93'],
-            'grade_1' => ['required', 'numeric', 'between:0,20'],
-            'grade_2' => ['required', 'numeric', 'between:0,20'],
+        return FeatureRules::rules() + [
             'student_id' => ['nullable', 'integer', 'exists:students,id'],
             'agent_run_id' => ['nullable', 'integer', 'exists:agent_runs,id'],
         ];

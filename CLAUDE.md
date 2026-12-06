@@ -98,7 +98,8 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 2. Proyecto raíz (ML y API) | hecha | `fase 2: modelo y servicio de predicción` (tag `base-v1.0`) |
 | 3. Infraestructura del agente | hecha | `fase 3: infraestructura del agente` |
 | 4. Patrón Router y especialistas | hecha | `fase 4: router de intenciones y orquestador` |
-| 5 a 8 | pendientes (siguiente: fase 5) | |
+| 5. Patrón Prompt chaining | hecha | `fase 5: prompt chaining, herramientas y reglamento` |
+| 6 a 8 | pendientes (siguiente: fase 6) | |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -151,6 +152,15 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - Probado en vivo con Groq (`openai/gpt-oss-120b`, ~0.7 a 2 s y ~600 tokens por clasificación): TC-01, TC-02 y TC-04 se rutean como se espera. **TC-03** ("Saqué 8 en el primer parcial...") el router lo manda a `risk_assessment` (correcto: sí es una evaluación de riesgo); la ruta final `ask_info` la debe fijar `RiskAssessmentFlow` en la fase 5 al detectar variables faltantes.
 - Pruebas: `tests/Concerns/FakesLlm.php` (LLM falso y `routerReply()`), `IntentRouterTest` y `AgentOrchestratorTest`.
 
+**Fase 5**
+- `docs:ingest` (`IngestDocuments`) carga todos los `.md` de `config('agent.docs_path')` (`storage/app/docs/`) con `DocumentIngestor`; el tipo sale del nombre (`reglamento*`, `guia*`, `faq*`). Hay `reglamento.md` (5 secciones `##`) y `guia-estudio.md` (3). Es idempotente: reemplaza los fragmentos. Corre `docs:ingest` después de `migrate:fresh --seed`.
+- `SearchDocsTool` hace la búsqueda de texto completo (`websearch_to_tsquery('spanish')`, `ts_rank`) y devuelve fragmentos con lo necesario para citar la sección. Consulta vacía o sin resultados devuelve lista vacía; la entrada hostil se maneja sin romper la consulta.
+- `PredictRiskTool` llama por HTTP a `PREDICTION_API_URL` con el token. `call()` gasta una llamada de herramienta (`AgentLimits`) y queda en `agent_steps` enlazada a la fila de `predictions`. Si el servicio responde 4xx/5xx, no conecta o devuelve un formato inesperado, lanza `PredictionServiceException` (nunca se inventa un resultado).
+- `RiskAssessmentFlow` (prompt chaining): extrae variables (LLM, JSON) y las fusiona con `conversations.pending_slots` (`{collected, missing}`) → valida rangos antes de predecir → si faltan o son inválidas: ruta `ask_info`, estado `awaiting_info`, pide los datos → predicción → LLM formula la consulta al reglamento con etiqueta y probabilidad (si falla, consulta de respaldo) → búsqueda → LLM redacta con resultado real, 2 o 3 acciones y sección citada. Tras predecir, `pending_slots` queda en `null` y la conversación `active`. Si el servicio falla: ruta `service_error`, mensaje claro, los datos se conservan y el usuario puede escribir "reintentar".
+- `RegulationQueryFlow`: LLM formula la consulta → búsqueda → LLM redacta y cita la sección. Sin fragmentos relevantes lo dice, no inventa.
+- `AnswerGuard` revisa que la respuesta redactada no contradiga el resultado real del modelo ni cite una sección que no se recuperó.
+- Pruebas: `RiskAssessmentFlowTest`, `RegulationQueryFlowTest`, `SearchDocsToolTest`, `PredictRiskToolTest`, `IngestDocumentsTest`, `AnswerGuardTest` (171 pruebas en total). Nota: `jsonb` no conserva el orden de las claves y un segundo `Http::fake()` no reemplaza al primero (usa `Http::sequence()`).
+
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
 - [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
@@ -192,11 +202,11 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Pruebas con `Http::fake()` para cada intención.
 
 ### Fase 5: Patrón Prompt chaining (ruta de riesgo y ruta documental)
-- [ ] `IngestDocuments` (`php artisan docs:ingest`) y al menos un reglamento de ejemplo en `storage/app/docs/` con secciones `##` (asistencia, recuperación, tutorías, hábitos de estudio).
-- [ ] `PredictRiskTool` llama al endpoint por HTTP (no a la clase directamente), para que el servicio sea una herramienta real y su falla sea visible.
-- [ ] `RiskAssessmentFlow` completo, incluido `pending_slots` para solicitudes incompletas.
-- [ ] `RegulationQueryFlow`.
-- [ ] Manejo de error del servicio → ruta `service_error` con mensaje claro.
+- [x] `IngestDocuments` (`php artisan docs:ingest`) y al menos un reglamento de ejemplo en `storage/app/docs/` con secciones `##` (asistencia, recuperación, tutorías, hábitos de estudio).
+- [x] `PredictRiskTool` llama al endpoint por HTTP (no a la clase directamente), para que el servicio sea una herramienta real y su falla sea visible.
+- [x] `RiskAssessmentFlow` completo, incluido `pending_slots` para solicitudes incompletas.
+- [x] `RegulationQueryFlow`.
+- [x] Manejo de error del servicio → ruta `service_error` con mensaje claro.
 
 ### Fase 6: Interfaz web
 - [ ] `/chat`: lista de conversaciones y chat (formulario POST simple, sin JavaScript obligatorio).

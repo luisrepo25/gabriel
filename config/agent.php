@@ -11,4 +11,7 @@ return [
     // Longitud permitida del mensaje del usuario.
     'max_message_length' => 1000,
 
+    // Carpeta de los .md que carga `php artisan docs:ingest` (reglamento y guías).
+    'docs_path' => storage_path('app/docs'),
+
 ];

@@ -19,6 +19,9 @@ return [
     // URL que usa el agente (PredictRiskTool) para llamar al servicio.
     'url' => env('PREDICTION_API_URL', 'http://localhost:8000/api/v1/predict'),
 
+    // Segundos máximos que espera el agente al llamar al servicio.
+    'timeout' => (int) env('PREDICTION_API_TIMEOUT', 15),
+
     // true = el endpoint responde 503 (caso de prueba de fallo del servicio).
     'force_fail' => (bool) env('PREDICTION_FORCE_FAIL', false),
 

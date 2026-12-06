@@ -74,6 +74,8 @@ Variables:
 
 Si el mensaje dice una nota claramente sobre 100 (por ejemplo "72 sobre 100"), conviértela a escala 0-20 dividiendo entre 5.
 Si el mensaje corrige un dato anterior, usa el valor nuevo.
+Si se te muestra el último mensaje del asistente y este preguntó por un dato concreto, y el estudiante responde solo con un número, asígnalo a ese dato.
+Extrae únicamente lo que dice el mensaje del estudiante, no lo que dijo el asistente.
 
 Ejemplos de salida:
 Mensaje: "Estudio 3 horas por semana, no reprobé ninguna, tengo 4 faltas, saqué 12 y 13."
@@ -82,6 +84,16 @@ Mensaje: "Estudio 3 horas por semana, no reprobé ninguna, tengo 4 faltas, saqu�
 Mensaje: "Saqué 8 en el primer parcial, ¿estoy en riesgo?"
 {"study_time": null, "failures": null, "absences": null, "grade_1": 8, "grade_2": null}
 TXT;
+    }
+
+    /** Mensaje del usuario para la extracción, con la última pregunta del asistente como contexto. */
+    public static function extractFeaturesUser(string $message, ?string $previousAssistantMessage = null): string
+    {
+        if ($previousAssistantMessage === null || trim($previousAssistantMessage) === '') {
+            return "Mensaje del estudiante:\n{$message}";
+        }
+
+        return "Último mensaje del asistente:\n{$previousAssistantMessage}\n\nMensaje del estudiante:\n{$message}";
     }
 
     public static function featuresSchema(): array

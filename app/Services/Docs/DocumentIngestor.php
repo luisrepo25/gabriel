@@ -13,6 +13,18 @@ use RuntimeException;
  */
 class DocumentIngestor
 {
+    /** Tipo de documento según el nombre del archivo: reglamento*, guia*, faq*. Por defecto, reglamento. */
+    public static function typeFor(string $filename): DocumentType
+    {
+        $name = mb_strtolower($filename);
+
+        return match (true) {
+            str_starts_with($name, 'guia'), str_starts_with($name, 'guía') => DocumentType::StudyGuide,
+            str_starts_with($name, 'faq') => DocumentType::Faq,
+            default => DocumentType::Regulation,
+        };
+    }
+
     /**
      * @param  string  $absolutePath  ruta del .md
      * @param  string  $sourcePath  ruta relativa a storage/app que se guarda en documents.source_path

@@ -156,18 +156,6 @@ class AgentOrchestratorTest extends TestCase
         $this->assertSame(AgentRoute::AskInfo, $run->route);
     }
 
-    public function test_unimplemented_flows_fail_honestly_until_phase_5(): void
-    {
-        Http::fake(['llm.test/*' => Http::response($this->routerReply('risk_assessment', 0.95))]);
-
-        [$answer, $run] = $this->ask('¿Voy a aprobar?');
-
-        $this->assertStringContainsString('todavía no está habilitada', $answer->content);
-        $this->assertSame(AgentRunStatus::Failed, $run->status);
-        $this->assertSame(AgentRoute::RiskAssessment, $run->route);
-        $this->assertSame(0, Prediction::count(), 'No debe inventar una predicción.');
-    }
-
     // ---- validación del mensaje ----
 
     public function test_empty_message_is_rejected_without_calling_the_llm(): void
