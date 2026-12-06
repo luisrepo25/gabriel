@@ -12,4 +12,5 @@ if [ ! -d vendor ]; then
   composer install --no-interaction --prefer-dist
 fi
 
-exec php artisan serve --host=0.0.0.0 --port=8000
+# --no-reload es necesario para que Laravel respete PHP_CLI_SERVER_WORKERS (ver docker-compose.yml)
+exec php artisan serve --host=0.0.0.0 --port=8000 --no-reload

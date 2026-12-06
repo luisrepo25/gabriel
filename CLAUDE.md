@@ -87,36 +87,72 @@ Mensaje del usuario
 
 ## 5. Fases de implementación
 
-Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, actualiza el README si corresponde y haz un commit con el formato `fase N: descripción`. No avances de fase sin que Luis lo confirme.
+Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca sus casillas `[x]`, **actualiza este archivo** (tabla de estado y notas de la fase, para que Luis y su colaborador tengan el contexto) y haz un commit con el formato `fase N: descripción`. No avances de fase sin que Luis lo confirme.
+
+### Estado actual
+
+| Fase | Estado | Commit |
+| --- | --- | --- |
+| 0. Arranque con Docker | hecha | `fase 0: proyecto base dockerizado` |
+| 1. Base de datos | hecha | `fase 1: base de datos, modelos y seeders` |
+| 2. Proyecto raíz (ML y API) | hecha | `fase 2: modelo y servicio de predicción` (tag `base-v1.0`) |
+| 3 a 8 | pendientes (siguiente: fase 3) | |
+
+### Notas para el colaborador (decisiones y cosas no obvias)
+
+**Fase 0**
+- `.env` no se versiona: copia `.env.example` a `.env` y corre `docker compose exec app php artisan key:generate`. Pon un valor en `PREDICTION_API_TOKEN`.
+- La autenticación (`app/Http/Controllers/Auth/`) es propia, sin Breeze. El rol no es asignable en masa: el registro siempre crea `student`.
+
+**Fase 1**
+- El script `database/sql/schema-postgres.sql` ya **no se monta** en el contenedor `db` (es solo referencia). En Laravel 13 `migrate:fresh` solo borra tablas si existe la tabla `migrations`, así que con la base creada por el script fallaba. Si tienes un volumen viejo: `docker compose down -v && docker compose up -d`.
+- Las migraciones dan el mismo esquema que el script (comparado con `pg_dump --schema-only`, mismos nombres de constraints). Si cambias una tabla, actualiza migración, script y `docs/base-de-datos.md` en el mismo commit.
+- Las pruebas corren contra PostgreSQL, en la base `riesgo_academico_test` (la crea `tests/bootstrap.php`). Nunca tocan la de desarrollo. SQLite no sirve: las migraciones usan `CHECK`, índices parciales y `tsvector`.
+- Usuarios demo (contraseña `password`): `admin@demo.test`, `tutor@demo.test`, `estudiante@demo.test`.
+- `training_samples`: 395 filas del CSV de UCI, 316 `train` y 79 `test` (partición fija con semilla 42).
+- `DocumentIngestor` (`app/Services/Docs/`) divide un `.md` por encabezados `##`; lo usan el `DocumentSeeder` y debe reutilizarlo `docs:ingest` (fase 5). Los documentos están en `storage/app/docs/`.
+- `search_vector` es una columna generada: nunca se asigna desde Eloquent.
+
+**Fase 2**
+- Entrenar: `docker compose exec app php artisan ml:train`. Genera `storage/app/models/riesgo-academico-1.0.N.rbx` (clasificador) y `...scaler.rbx` (estandarizador); los dos son necesarios. Esa carpeta no se versiona (`storage/app/.gitignore`), así que cada quien corre `ml:train` después de `migrate:fresh --seed`. Métricas de referencia: accuracy ≈ 0.90, F1 de la clase `fail` ≈ 0.84 (79 muestras de prueba).
+- En `ml_models.metrics`, precisión/recall/F1 son de la clase **`fail`** (estudiante en riesgo); la matriz usa `fail` como positivo.
+- `PredictionService::run()` es el punto único para predecir y registrar en `predictions`; lo usan `POST /api/v1/predict` y el formulario `/predictions`. `RiskPredictor` solo carga el modelo activo y predice.
+- API: `Authorization: Bearer $PREDICTION_API_TOKEN`. Respuesta `{label, probability, model_version, prediction_id}`. Acepta `student_id` y `agent_run_id` opcionales para enlazar la predicción (el agente los usará). Sin token (o token vacío en `.env`) responde 401, datos fuera de rango 422, sin modelo activo 503 (y registra la fila con `status = error`).
+- `PREDICTION_FORCE_FAIL=true` responde 503 **antes** de validar y sin registrar nada (simula el servicio caído). Para activarlo hay que reiniciar el contenedor: `docker compose restart app`.
+- `rubix/ml` avisa que falta la extensión Tensor de C (`E_USER_WARNING`) y Laravel lo vuelve excepción; `RubixSupport::quiet()` ignora solo ese aviso. Funciona igual, solo más lento (entrena en unos 3 s).
+- El servidor corre con `PHP_CLI_SERVER_WORKERS=4` y `artisan serve --no-reload` (sin `--no-reload` Laravel ignora los workers). Es necesario porque en la fase 5 `PredictRiskTool` llama por HTTP al mismo servidor; con un solo worker se bloquearía. Consecuencia: los cambios en `.env` requieren `docker compose restart app`.
+- `PREDICTION_API_URL` queda en `http://localhost:8000/api/v1/predict`: dentro del contenedor `localhost:8000` es el propio servidor.
+- Los mensajes de validación en español están en `lang/es/validation.php` (solo las reglas que usamos; agrega las que falten).
+- Las pruebas de ML entrenan un modelo real en `storage/app/models/testing/` y lo borran al terminar (`tests/Concerns/TrainsModel.php`).
 
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
-- [ ] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
-- [ ] `docker compose up -d --build` (la primera vez el contenedor `app` queda esperando porque aún no hay Laravel).
-- [ ] Instalar Laravel 13 dentro del contenedor, sin pisar los archivos de Docker:
+- [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
+- [x] `docker compose up -d --build` (la primera vez el contenedor `app` queda esperando porque aún no hay Laravel).
+- [x] Instalar Laravel 13 dentro del contenedor, sin pisar los archivos de Docker:
       `docker compose exec app bash -c "composer create-project laravel/laravel:^13.0 /tmp/laravel && cp -rn /tmp/laravel/. ."`
-- [ ] En `.env` y `.env.example`: `DB_CONNECTION=pgsql`, `DB_HOST=db`, `DB_PORT=5432`, `DB_DATABASE=riesgo_academico`, `DB_USERNAME=riesgo`, `DB_PASSWORD=riesgo`, más las variables del punto 2.
-- [ ] `docker compose restart app` y abrir http://localhost:8000.
-- [ ] Commitear `composer.lock`: es lo que fija la versión exacta de Laravel y de cada paquete para todo el equipo.
-- [ ] Layout Blade base y autenticación simple (login, logout, registro) con controladores propios.
-- [ ] Commit `fase 0: proyecto base dockerizado`.
+- [x] En `.env` y `.env.example`: `DB_CONNECTION=pgsql`, `DB_HOST=db`, `DB_PORT=5432`, `DB_DATABASE=riesgo_academico`, `DB_USERNAME=riesgo`, `DB_PASSWORD=riesgo`, más las variables del punto 2.
+- [x] `docker compose restart app` y abrir http://localhost:8000.
+- [x] Commitear `composer.lock`: es lo que fija la versión exacta de Laravel y de cada paquete para todo el equipo.
+- [x] Layout Blade base y autenticación simple (login, logout, registro) con controladores propios.
+- [x] Commit `fase 0: proyecto base dockerizado`.
 
 ### Fase 1: Base de datos
-- [ ] Migraciones que reproduzcan exactamente `database/sql/schema-postgres.sql` (orden de `docs/base-de-datos.md` §4). Lo que Blueprint no cubre va con `DB::statement`: la columna generada `search_vector`, el índice GIN, el índice único parcial de `ml_models` y el `CHECK` de `predictions`.
-- [ ] Ajustar las migraciones por defecto de Laravel (users, sessions, password_reset_tokens) para que coincidan con el script; dejar `cache` y `jobs` como vienen.
-- [ ] Comprobar: `php artisan migrate:fresh --seed` debe dejar el mismo esquema que el script (comparar con `pg_dump --schema-only`).
-- [ ] Modelos Eloquent con `$fillable`, `$casts` (JSON → array, enums → enums de PHP en `app/Enums`) y relaciones.
-- [ ] Seeders y factories de §5 (el CSV de UCI usa `;` como separador).
-- [ ] `php artisan migrate:fresh --seed` funciona sin errores.
+- [x] Migraciones que reproduzcan exactamente `database/sql/schema-postgres.sql` (orden de `docs/base-de-datos.md` §4). Lo que Blueprint no cubre va con `DB::statement`: la columna generada `search_vector`, el índice GIN, el índice único parcial de `ml_models` y el `CHECK` de `predictions`.
+- [x] Ajustar las migraciones por defecto de Laravel (users, sessions, password_reset_tokens) para que coincidan con el script; dejar `cache` y `jobs` como vienen.
+- [x] Comprobar: `php artisan migrate:fresh --seed` debe dejar el mismo esquema que el script (comparar con `pg_dump --schema-only`).
+- [x] Modelos Eloquent con `$fillable`, `$casts` (JSON → array, enums → enums de PHP en `app/Enums`) y relaciones.
+- [x] Seeders y factories de §5 (el CSV de UCI usa `;` como separador).
+- [x] `php artisan migrate:fresh --seed` funciona sin errores.
 
 ### Fase 2: Proyecto raíz (modelo y servicio de predicción)
-- [ ] `php artisan ml:train`: entrena con `split = train`, evalúa con `split = test`, guarda modelo y métricas en `ml_models`, marca la versión activa.
-- [ ] `RiskPredictor`: carga el modelo activo y devuelve `{label, probability, model_version}`.
-- [ ] `POST /api/v1/predict` con `PredictRequest`, protegido con un token simple (`PREDICTION_API_TOKEN`). Registra en `predictions`.
-- [ ] Formulario web `/predictions` (la "app del primer parcial") que usa el mismo servicio.
-- [ ] Variable `PREDICTION_FORCE_FAIL=true` que hace responder 503 al endpoint (para el caso de prueba de fallo).
-- [ ] Pruebas de la API (válido, inválido, falla forzada).
-- [ ] Commit y **tag `base-v1.0`**: esta es la "versión del proyecto base" que pide el enunciado.
+- [x] `php artisan ml:train`: entrena con `split = train`, evalúa con `split = test`, guarda modelo y métricas en `ml_models`, marca la versión activa.
+- [x] `RiskPredictor`: carga el modelo activo y devuelve `{label, probability, model_version}`.
+- [x] `POST /api/v1/predict` con `PredictRequest`, protegido con un token simple (`PREDICTION_API_TOKEN`). Registra en `predictions`.
+- [x] Formulario web `/predictions` (la "app del primer parcial") que usa el mismo servicio.
+- [x] Variable `PREDICTION_FORCE_FAIL=true` que hace responder 503 al endpoint (para el caso de prueba de fallo).
+- [x] Pruebas de la API (válido, inválido, falla forzada).
+- [x] Commit y **tag `base-v1.0`**: esta es la "versión del proyecto base" que pide el enunciado.
 
 ### Fase 3: Infraestructura del agente
 - [ ] `LlmClient::json(string $system, string $user, array $schemaHint)` y `LlmClient::text(...)`, con timeout, un reintento y conteo de tokens.
@@ -182,3 +218,4 @@ docker compose down                              # apagar (los datos quedan en e
 - Cambios pequeños y verificables; no reescribas archivos que no son de la fase.
 - Si algo del enunciado o de este archivo es ambiguo, pregunta en vez de suponer.
 - Historial de autoría: commits pequeños y descriptivos; no reescribir historia.
+- Al cerrar cada fase, actualiza este archivo (casillas, tabla de estado y notas del colaborador) antes del commit.

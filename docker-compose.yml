@@ -17,6 +17,8 @@ services:
       DB_DATABASE: riesgo_academico
       DB_USERNAME: riesgo
       DB_PASSWORD: riesgo
+      # El agente llama a /api/v1/predict en este mismo servidor: hacen falta varios workers
+      PHP_CLI_SERVER_WORKERS: 4
     depends_on:
       db:
         condition: service_healthy

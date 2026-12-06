@@ -20,3 +20,8 @@ button:hover { background: #1d4ed8; }
 .muted { color: #52606d; margin-top: 1rem; }
 .alert { padding: .75rem 1rem; border-radius: 4px; margin-bottom: 1rem; }
 .alert-ok { background: #dcfce7; color: #166534; }
+.alert-error { background: #fee2e2; color: #991b1b; }
+.result { margin-top: 1rem; border-left: 6px solid #9ca3af; }
+.result-pass { border-left-color: #16a34a; }
+.result-fail { border-left-color: #dc2626; }
+.topbar nav a:first-child { margin-left: 0; }
