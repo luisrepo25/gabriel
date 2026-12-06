@@ -97,7 +97,8 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 1. Base de datos | hecha | `fase 1: base de datos, modelos y seeders` |
 | 2. Proyecto raíz (ML y API) | hecha | `fase 2: modelo y servicio de predicción` (tag `base-v1.0`) |
 | 3. Infraestructura del agente | hecha | `fase 3: infraestructura del agente` |
-| 4 a 8 | pendientes (siguiente: fase 4) | |
+| 4. Patrón Router y especialistas | hecha | `fase 4: router de intenciones y orquestador` |
+| 5 a 8 | pendientes (siguiente: fase 5) | |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -139,6 +140,17 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - `Prompts` incluye router, extracción de variables, consultas al reglamento (ruta documental y de riesgo) y redacción de respuestas. `featuresSchema()` valida solo forma y tipo (admite `null` = dato faltante); los **rangos** (`study_time` 1 a 4, etc.) se validan aparte, antes de llamar al modelo, en la fase 5. Una prueba comprueba que los ejemplos JSON de los prompts cumplen su propio esquema.
 - Configuración en `config/llm.php` y `config/agent.php` (`AGENT_MAX_TOOL_CALLS`, umbral de confianza 0.6, largo máximo del mensaje 1000).
 
+**Fase 4**
+- Punto de entrada: `AgentOrchestrator::ask($conversation, $texto)` (crea el mensaje del usuario y lo procesa) o `handle($mensajeGuardado)`. Devuelve el mensaje de respuesta del asistente; su ejecución es `AgentRun::where('response_message_id', $respuesta->id)`. **Nunca lanza excepciones**: ante cualquier falla responde con un mensaje claro y marca la ejecución.
+- Pasos que deja en `agent_steps` en una ejecución normal: `validate_message` (validation) → `classify_intent` (router, llamada al LLM) → `route_decision` (router, decisión) → pasos del especialista. Si el mensaje es inválido solo queda el primero, sin llamar al LLM.
+- Validación: el mensaje debe tener de 1 a 1000 caracteres (`config('agent.max_message_length')`, cuenta caracteres, no bytes). Si no, responde pidiendo escribir o resumir, con ruta `ask_info` y estado `completed`.
+- `IntentRouter`: el LLM devuelve `{intent, confidence, reason}`. Si `confidence < 0.6` (`config('agent.min_confidence')`; 0.6 exacto sí pasa) la ruta se cambia a `ask_info`; `route_decision` guarda `low_confidence`. El router recibe también el **último mensaje del asistente** como contexto, para que "tengo 4 faltas" tras una pregunta del agente se entienda como `risk_assessment`.
+- Estados de la ejecución: `completed`; `failed` (LLM caído o sin configurar, JSON inválido tras reintentar, error inesperado; el detalle técnico va en `error_message`, nunca al usuario); `limit_reached` (`ToolLimitExceeded`, con `tool_calls_count` = tope). La ruta de una ejecución fallida es la última registrada (`null` si falló el router).
+- Especialistas (`app/Services/Agent/Specialists/`, interfaz `Specialist::handle(AgentContext, IntentDecision): AgentReply`): `OutOfScopeFlow` (respuesta fija, sin herramientas), `AskInfoFlow` (aclaración del router) y, **hasta la fase 5, marcadores** `RiskAssessmentFlow` y `RegulationQueryFlow` que responden "todavía no está habilitada" y dejan la ejecución en `failed` (no simulan predicciones). Un especialista puede cambiar la ruta final devolviendo otra en su `AgentReply` (p. ej. de `risk_assessment` a `ask_info` o `service_error`).
+- Los especialistas se resuelven con el contenedor (`app(RiskAssessmentFlow::class)`), así las pruebas los reemplazan con `$this->app->bind(...)`. Antes de cada herramienta hay que llamar a `$ctx->limits->consume()`.
+- Probado en vivo con Groq (`openai/gpt-oss-120b`, ~0.7 a 2 s y ~600 tokens por clasificación): TC-01, TC-02 y TC-04 se rutean como se espera. **TC-03** ("Saqué 8 en el primer parcial...") el router lo manda a `risk_assessment` (correcto: sí es una evaluación de riesgo); la ruta final `ask_info` la debe fijar `RiskAssessmentFlow` en la fase 5 al detectar variables faltantes.
+- Pruebas: `tests/Concerns/FakesLlm.php` (LLM falso y `routerReply()`), `IntentRouterTest` y `AgentOrchestratorTest`.
+
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
 - [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
@@ -175,9 +187,9 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Prompts centralizados en `Prompts.php`, en español, con ejemplos de salida JSON.
 
 ### Fase 4: Patrón Router y especialistas
-- [ ] `IntentRouter` con las 4 intenciones; si `confidence < 0.6`, pide aclaración (`ask_info`).
-- [ ] `OutOfScopeFlow` y el despacho en `AgentOrchestrator`.
-- [ ] Pruebas con `Http::fake()` para cada intención.
+- [x] `IntentRouter` con las 4 intenciones; si `confidence < 0.6`, pide aclaración (`ask_info`).
+- [x] `OutOfScopeFlow` y el despacho en `AgentOrchestrator`.
+- [x] Pruebas con `Http::fake()` para cada intención.
 
 ### Fase 5: Patrón Prompt chaining (ruta de riesgo y ruta documental)
 - [ ] `IngestDocuments` (`php artisan docs:ingest`) y al menos un reglamento de ejemplo en `storage/app/docs/` con secciones `##` (asistencia, recuperación, tutorías, hábitos de estudio).

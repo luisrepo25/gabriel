@@ -25,6 +25,8 @@ Lee el mensaje del estudiante y elige UNA intención:
 - ask_info: el mensaje es ambiguo o demasiado corto para saber qué quiere (por ejemplo "hola" o "ayuda").
 - out_of_scope: no tiene relación con el desempeño académico ni con el reglamento (entretenimiento, política, programación, cocina, etc.).
 
+Si el asistente acaba de pedirle datos al estudiante (horas de estudio, faltas, notas...) y el mensaje los entrega o los completa, la intención es risk_assessment aunque el mensaje, solo, parezca ambiguo.
+
 Indica tu confianza entre 0 y 1 y una razón breve en español.
 
 Ejemplos de salida:
@@ -32,6 +34,16 @@ Ejemplos de salida:
 {"intent": "regulation_query", "confidence": 0.9, "reason": "Pregunta cuántas recuperaciones permite el reglamento."}
 {"intent": "out_of_scope", "confidence": 0.97, "reason": "Pide una recomendación de películas."}
 TXT;
+    }
+
+    /** Mensaje del usuario para el router, con el último mensaje del asistente como contexto. */
+    public static function routerUser(string $message, ?string $previousAssistantMessage = null): string
+    {
+        if ($previousAssistantMessage === null || trim($previousAssistantMessage) === '') {
+            return "Mensaje del estudiante:\n{$message}";
+        }
+
+        return "Último mensaje del asistente:\n{$previousAssistantMessage}\n\nMensaje del estudiante:\n{$message}";
     }
 
     public static function routerSchema(): array
