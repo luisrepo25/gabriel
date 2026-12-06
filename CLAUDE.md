@@ -100,7 +100,8 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 4. Patrón Router y especialistas | hecha | `fase 4: router de intenciones y orquestador` |
 | 5. Patrón Prompt chaining | hecha | `fase 5: prompt chaining, herramientas y reglamento` |
 | 6. Interfaz web | hecha | `fase 6: interfaz web del chat y registros` |
-| 7 a 8 | pendientes (siguiente: fase 7) | |
+| 7. Pruebas y evidencias | hecha | `fase 7: casos de prueba y matriz en Word` |
+| 8 | pendiente (siguiente: fase 8) | |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -169,6 +170,15 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - `/runs`: tabla con ruta, estado, herramientas, tokens y fecha. `/runs/{id}`: metadatos, mensaje, respuesta y cada `agent_step` plegable (patrón, tipo, estado, ms, tokens, entrada y salida en JSON; los pasos con error vienen abiertos y los de predicción muestran la fila de `predictions`). Visibilidad: admin y tutor ven todas las ejecuciones; el estudiante solo las de sus conversaciones.
 - Pruebas: `ChatAndRunsTest` (179 pruebas en total). Estilos nuevos al final de `public/css/app.css`.
 
+**Fase 7**
+- `php artisan agent:test-cases [--only=TC-03] [--export=ruta.json]` ejecuta los casos de `test_cases` contra el agente **real** (Groq y servicio de predicción reales). Cada caso va en una conversación nueva del primer usuario `student` (el demo). Guarda `observed_result`, `agent_run_id`, `passed` y `executed_at`; sale con código 1 si algún caso falla.
+- `passed` se calcula con comprobaciones objetivas por escenario (ruta final, estado de la ejecución, pasos `predict_risk` y `search_docs`, sección citada, `awaiting_info`, sin predicción inventada), no con comparación de texto. Están en `RunTestCases::checks()`.
+- **TC-05:** si `PREDICTION_FORCE_FAIL=true` en `.env`, usa el 503 real del servicio; si no, apunta temporalmente `prediction.url` a un puerto cerrado (conexión rechazada) y lo anota en `service_mode`. Para el escenario oficial: pon la variable en `true`, `docker compose restart app`, corre `agent:test-cases --only=TC-05` y devuélvela a `false`. Con la variable activa TC-01 falla (es lo esperado).
+- Resultado de la última ejecución (Groq `openai/gpt-oss-120b`): **5 de 5 casos aprobados**. TC-05 se verificó en las dos modalidades.
+- Evidencia: `docs/Matriz-de-pruebas.docx` (documentación técnica en Word: ficha, metodología, matriz, detalle por caso con respuesta, comprobaciones y pasos, conclusiones y cómo reproducir) y `docs/evidencias/matriz-pruebas.json` (datos crudos). Cada ejecución aparece en `/runs`. Ojo: `migrate:fresh --seed` reinicia `test_cases` y los `agent_run_id` dejan de existir; el Word y el JSON son la copia permanente.
+- Las respuestas del LLM no son deterministas: la redacción cambia entre ejecuciones, las rutas y comprobaciones deberían mantenerse. Si regeneras la evidencia, hay que regenerar el Word (no está automatizado en el repo).
+- Pruebas: `RunTestCasesCommandTest` (182 pruebas en total).
+
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
 - [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
@@ -222,9 +232,9 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Mostrar en cada respuesta del agente un enlace "ver registro".
 
 ### Fase 7: Pruebas y evidencias
-- [ ] `php artisan agent:test-cases`: ejecuta los 5 casos de `test_cases`, guarda resultado observado, `agent_run_id` y `passed`.
-- [ ] Los cinco escenarios: (1) válido con modelo, (2) consulta de reglamento (otra ruta), (3) incompleto, (4) fuera de alcance, (5) fallo del servicio (`PREDICTION_FORCE_FAIL=true`).
-- [ ] Exportar la matriz a `docs/matriz-pruebas.md`.
+- [x] `php artisan agent:test-cases`: ejecuta los 5 casos de `test_cases`, guarda resultado observado, `agent_run_id` y `passed`.
+- [x] Los cinco escenarios: (1) válido con modelo, (2) consulta de reglamento (otra ruta), (3) incompleto, (4) fuera de alcance, (5) fallo del servicio (`PREDICTION_FORCE_FAIL=true`).
+- [x] Exportar la matriz como documentación técnica en Word: `docs/Matriz-de-pruebas.docx` (decisión de Luis: formal, en Word y no en Markdown). La evidencia cruda queda en `docs/evidencias/matriz-pruebas.json`.
 
 ### Fase 8: Entrega
 - [ ] README: requisito único Docker Desktop; pasos `docker compose up -d --build`, `migrate:fresh --seed`, `ml:train`, `docs:ingest`; cómo correr pruebas y casos (todo con `docker compose exec app`).
