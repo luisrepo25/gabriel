@@ -65,7 +65,7 @@ database/data/student-mat.csv   dataset UCI Student Performance
 docker/entrypoint.sh        arranque del contenedor app
 Dockerfile, docker-compose.yml, .dockerignore
 database/sql/schema-postgres.sql   esquema de referencia (no se ejecuta en producción; las migraciones mandan)
-docs/                       base-de-datos.md, informe.md, diagrama-flujo.md
+docs/                       base-de-datos.md, diagrama-flujo.md, guion-defensa.md, Informe-tecnico.docx, Matriz-de-pruebas.docx, diagramas/ (PNG), evidencias/
 ```
 
 ## 4. Flujo del agente
@@ -101,7 +101,7 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 5. Patrón Prompt chaining | hecha | `fase 5: prompt chaining, herramientas y reglamento` |
 | 6. Interfaz web | hecha | `fase 6: interfaz web del chat y registros` |
 | 7. Pruebas y evidencias | hecha | `fase 7: casos de prueba y matriz en Word` |
-| 8 | pendiente (siguiente: fase 8) | |
+| 8. Entrega | hecha | `fase 8: documentacion, informe y guion de defensa` |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -160,7 +160,7 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - `PredictRiskTool` llama por HTTP a `PREDICTION_API_URL` con el token. `call()` gasta una llamada de herramienta (`AgentLimits`) y queda en `agent_steps` enlazada a la fila de `predictions`. Si el servicio responde 4xx/5xx, no conecta o devuelve un formato inesperado, lanza `PredictionServiceException` (nunca se inventa un resultado).
 - `RiskAssessmentFlow` (prompt chaining): extrae variables (LLM, JSON) y las fusiona con `conversations.pending_slots` (`{collected, missing}`) → valida rangos antes de predecir → si faltan o son inválidas: ruta `ask_info`, estado `awaiting_info`, pide los datos → predicción → LLM formula la consulta al reglamento con etiqueta y probabilidad (si falla, consulta de respaldo) → búsqueda → LLM redacta con resultado real, 2 o 3 acciones y sección citada. Tras predecir, `pending_slots` queda en `null` y la conversación `active`. Si el servicio falla: ruta `service_error`, mensaje claro, los datos se conservan y el usuario puede escribir "reintentar".
 - `RegulationQueryFlow`: LLM formula la consulta → búsqueda → LLM redacta y cita la sección. Sin fragmentos relevantes lo dice, no inventa.
-- `AnswerGuard` revisa que la respuesta redactada no contradiga el resultado real del modelo ni cite una sección que no se recuperó.
+- `AnswerGuard` verifica y completa la respuesta que redactó el LLM (no la bloquea ni la reescribe): si no menciona la probabilidad real del modelo, o no cita una sección que de verdad se recuperó, agrega de forma determinista «Resultado del modelo (versión X)…» y/o «Fuente: documento, sección «…»». El paso `verify_answer` guarda `has_result`, `has_citation` y `appended`.
 - Pruebas: `RiskAssessmentFlowTest`, `RegulationQueryFlowTest`, `SearchDocsToolTest`, `PredictRiskToolTest`, `IngestDocumentsTest`, `AnswerGuardTest` (171 pruebas en total). Nota: `jsonb` no conserva el orden de las claves y un segundo `Http::fake()` no reemplaza al primero (usa `Http::sequence()`).
 
 **Fase 6**
@@ -178,6 +178,14 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - Evidencia: `docs/Matriz-de-pruebas.docx` (documentación técnica en Word: ficha, metodología, matriz, detalle por caso con respuesta, comprobaciones y pasos, conclusiones y cómo reproducir) y `docs/evidencias/matriz-pruebas.json` (datos crudos). Cada ejecución aparece en `/runs`. Ojo: `migrate:fresh --seed` reinicia `test_cases` y los `agent_run_id` dejan de existir; el Word y el JSON son la copia permanente.
 - Las respuestas del LLM no son deterministas: la redacción cambia entre ejecuciones, las rutas y comprobaciones deberían mantenerse. Si regeneras la evidencia, hay que regenerar el Word (no está automatizado en el repo).
 - Pruebas: `RunTestCasesCommandTest` (182 pruebas en total).
+
+**Fase 8**
+- `README.md` reescrito: requisito único Docker Desktop, puesta en marcha paso a paso, configuración del LLM, rutas de la app, pruebas, documentación y solución de problemas.
+- `docs/diagramas/` tiene los 5 diagramas en PNG (vista general por patrón, arquitectura, flujo detallado, secuencia de la ruta de riesgo y modelo de datos). `docs/diagrama-flujo.md` tiene los mismos en Mermaid (editables; se ven en GitHub y en la vista previa de VS Code). Los PNG se generaron con un script SVG fuera del repo: si cambias el flujo, hay que redibujarlos a mano o ajustar el Mermaid.
+- `docs/Informe-tecnico.docx` (20 páginas aprox.): resumen, cumplimiento de requisitos, arquitectura, patrones (justificación, dónde actúa cada uno, flujo, secuencia), servicio de predicción y métricas, RAG, datos y trazabilidad, control de riesgos, pruebas (5 de 5), decisiones y limitaciones, declaración de uso de IA y apéndice de comandos. Los números del informe salen de `docs/evidencias/matriz-pruebas.json`: si repites las pruebas, hay que regenerar el Word. Tras abrirlo en Word, el índice se actualiza con clic derecho, «Actualizar campo».
+- `docs/guion-defensa.md`: guion de 2 minutos (caso de riesgo en vivo, vista de registro, una frase por patrón) y respuestas cortas a preguntas probables.
+- Correcciones a las notas anteriores detectadas al revisar el código: `AnswerGuard` no bloquea ni reescribe, **completa** la respuesta con el resultado real y la sección si el LLM los omitió (ver Fase 5); `service_error` no es una intención del router, la fija `RiskAssessmentFlow`; en `agent_steps.pattern` existe un cuarto valor `validation` (no es un patrón agéntico) que usan `validate_message`, `validate_features` y `verify_answer`.
+- Se ignoran los temporales de Word (`~$*`) en `.gitignore`. La carpeta `Base/` de la raíz es una copia de los archivos de diseño iniciales (`base-de-datos.md` y el script SQL); los vigentes son `docs/base-de-datos.md` y `database/sql/schema-postgres.sql`.
 
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
@@ -237,9 +245,9 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Exportar la matriz como documentación técnica en Word: `docs/Matriz-de-pruebas.docx` (decisión de Luis: formal, en Word y no en Markdown). La evidencia cruda queda en `docs/evidencias/matriz-pruebas.json`.
 
 ### Fase 8: Entrega
-- [ ] README: requisito único Docker Desktop; pasos `docker compose up -d --build`, `migrate:fresh --seed`, `ml:train`, `docs:ingest`; cómo correr pruebas y casos (todo con `docker compose exec app`).
-- [ ] `docs/diagrama-flujo.md` (Mermaid) y `docs/informe.md`: justificación de patrones, dónde actúa cada uno, matriz de pruebas, declaración de uso de asistentes de IA.
-- [ ] Guion de defensa de 2 minutos: 1 caso de riesgo en vivo + vista de registro + 1 frase por patrón.
+- [x] README: requisito único Docker Desktop; pasos `docker compose up -d --build`, `migrate:fresh --seed`, `ml:train`, `docs:ingest`; cómo correr pruebas y casos (todo con `docker compose exec app`).
+- [x] `docs/diagrama-flujo.md` (Mermaid, con enlaces a las imágenes) e informe técnico en Word `docs/Informe-tecnico.docx` (decisión de Luis: formal, en Word y no `informe.md`): justificación de patrones, dónde actúa cada uno, matriz de pruebas, declaración de uso de asistentes de IA.
+- [x] Guion de defensa de 2 minutos: 1 caso de riesgo en vivo + vista de registro + 1 frase por patrón.
 
 ## 6. Entorno Docker y comandos
 
