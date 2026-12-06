@@ -3,49 +3,82 @@
 @section('title', 'Ejecución #'.$run->id)
 
 @section('content')
-<p><a href="{{ route('runs.index') }}">&larr; Registros</a>
-    @if ($run->conversation) · <a href="{{ route('chat.show', $run->conversation_id) }}">ver conversación</a> @endif</p>
-
-<div class="card">
-    <h1>Ejecución #{{ $run->id }}</h1>
-    <dl class="meta">
-        <dt>Ruta</dt><dd>{{ $run->route?->value ?? '—' }}</dd>
-        <dt>Estado</dt><dd><span class="badge badge-{{ $run->status->value }}">{{ $run->status->value }}</span></dd>
-        <dt>Herramientas usadas</dt><dd>{{ $run->tool_calls_count }} (tope {{ config('agent.max_tool_calls') }})</dd>
-        <dt>Modelo</dt><dd>{{ $run->llm_provider }} / {{ $run->llm_model }}</dd>
-        <dt>Tokens</dt><dd>{{ $run->total_tokens }}</dd>
-        <dt>Duración</dt><dd>{{ $run->started_at && $run->finished_at ? $run->started_at->diffInMilliseconds($run->finished_at).' ms' : '—' }}</dd>
-    </dl>
-    @if ($run->error_message)
-        <div class="alert alert-error"><strong>Error:</strong> {{ $run->error_message }}</div>
-    @endif
-    <h3>Mensaje del usuario</h3>
-    <blockquote>{!! nl2br(e($run->message?->content)) !!}</blockquote>
-    <h3>Respuesta</h3>
-    <blockquote>{!! nl2br(e($run->responseMessage?->content ?? '—')) !!}</blockquote>
-</div>
-
-<div class="card" style="margin-top:1rem">
-    <h2>Pasos</h2>
-    @foreach ($run->steps as $step)
-        <details class="step step-{{ $step->status->value }}" @if ($step->status->value === 'error') open @endif>
-            <summary>
-                <strong>{{ $step->step_no }}. {{ $step->name }}</strong>
-                <span class="badge">{{ $step->pattern->value }}</span>
-                <span class="badge">{{ $step->type->value }}</span>
-                <span class="badge badge-{{ $step->status->value }}">{{ $step->status->value }}</span>
-                @if ($step->duration_ms !== null) <small>{{ $step->duration_ms }} ms</small> @endif
-                @if ($step->tokens_in || $step->tokens_out) <small>{{ $step->tokens_in }}→{{ $step->tokens_out }} tokens</small> @endif
-            </summary>
-            @if ($step->error_message) <p class="error">{{ $step->error_message }}</p> @endif
-            @if ($step->prediction)
-                <p>Predicción #{{ $step->prediction->id }}: <strong>{{ $step->prediction->predicted_label?->value }}</strong> ({{ round((float) $step->prediction->probability * 100, 1) }} %)</p>
-            @endif
-            <div class="io">
-                <div><h4>Entrada</h4><pre>{{ json_encode($step->input, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre></div>
-                <div><h4>Salida</h4><pre>{{ json_encode($step->output, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre></div>
+    @php
+        $stepsMs = $run->steps->sum('duration_ms');
+        $max = (int) config('agent.max_tool_calls');
+    @endphp
+    <div>
+        <p class="crumbs"><a href="{{ route('runs.index') }}">Registros</a> / Ejecución #{{ $run->id }}
+            @if ($run->conversation) · <a href="{{ route('chat.show', $run->conversation_id) }}">ver conversación</a> @endif</p>
+        <div class="page-head">
+            <h1>Ejecución #{{ $run->id }}</h1>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                <span class="badge {{ \App\Support\Labels::routeTone($run->route) }} plain">{{ \App\Support\Labels::route($run->route) }}</span>
+                <span class="badge {{ \App\Support\Labels::statusTone($run->status) }}">{{ \App\Support\Labels::status($run->status) }}</span>
             </div>
-        </details>
-    @endforeach
-</div>
+        </div>
+    </div>
+
+    <section class="stats" aria-label="Resumen de la ejecución">
+        <div class="stat"><div class="stat-label">Ruta final</div><div class="stat-value mono" style="font-size:1.05rem;padding-top:.5rem">{{ $run->route?->value ?? '—' }}</div></div>
+        <div class="stat"><div class="stat-label">Herramientas usadas</div><div class="stat-value">{{ $run->tool_calls_count }}<span class="muted" style="font-size:1rem"> / {{ $max }}</span></div></div>
+        <div class="stat"><div class="stat-label">Tokens</div><div class="stat-value">{{ $run->total_tokens ? number_format($run->total_tokens, 0, ',', '.') : '—' }}</div></div>
+        <div class="stat"><div class="stat-label">Tiempo en los pasos</div><div class="stat-value">{{ $stepsMs ? number_format($stepsMs / 1000, 1, ',', '') : '0' }} s</div><div class="stat-note">{{ $run->llm_provider }} / {{ $run->llm_model }}</div></div>
+    </section>
+
+    @if ($run->error_message)
+        <div class="alert alert-error" role="alert"><div><strong>Error registrado:</strong> {{ $run->error_message }}</div></div>
+    @endif
+
+    <section class="card qa" aria-label="Mensaje y respuesta">
+        <blockquote>
+            <small>Mensaje del usuario</small>
+            {!! nl2br(e($run->message?->content)) !!}
+        </blockquote>
+        <blockquote class="a">
+            <small>Respuesta del agente</small>
+            @if ($run->responseMessage)
+                {!! \App\Support\ChatText::render($run->responseMessage->content) !!}
+            @else
+                <span class="muted">Sin respuesta registrada.</span>
+            @endif
+        </blockquote>
+    </section>
+
+    <section class="card" aria-label="Pasos">
+        <div class="card-head">
+            <h2>Pasos del agente</h2>
+            <div class="legend-patterns">
+                <span style="--c:var(--step-router)">Router</span>
+                <span style="--c:var(--step-chain)">Prompt chaining</span>
+                <span style="--c:var(--step-tool)">Herramienta</span>
+                <span style="--c:var(--step-validation)">Validación</span>
+            </div>
+        </div>
+        <ol class="timeline">
+            @foreach ($run->steps as $step)
+                <li class="step {{ $step->pattern->value }} {{ $step->status->value === 'error' ? 'is-error' : '' }}" data-no="{{ $step->step_no }}">
+                    <details @if ($step->status->value === 'error') open @endif>
+                        <summary>
+                            <span class="step-name">{{ $step->name }}</span>
+                            <span class="badge plain">{{ \App\Support\Labels::pattern($step->pattern) }}</span>
+                            <span class="badge {{ $step->status->value === 'ok' ? 'green' : ($step->status->value === 'error' ? 'red' : '') }}">{{ $step->status->value }}</span>
+                            @if ($step->duration_ms !== null)<span class="small muted num">{{ $step->duration_ms }} ms</span>@endif
+                            @if ($step->tokens_in || $step->tokens_out)<span class="small muted num">{{ $step->tokens_in }}→{{ $step->tokens_out }} tokens</span>@endif
+                        </summary>
+                        <div class="step-body">
+                            @if ($step->error_message)<p class="error">{{ $step->error_message }}</p>@endif
+                            @if ($step->prediction)
+                                <p style="margin:0">Predicción #{{ $step->prediction->id }}: <strong>{{ $step->prediction->predicted_label?->value }}</strong> ({{ round((float) $step->prediction->probability * 100, 1) }} %)</p>
+                            @endif
+                            <div class="io">
+                                <div><h4>Entrada</h4><pre>{{ json_encode($step->input, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre></div>
+                                <div><h4>Salida</h4><pre>{{ json_encode($step->output, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre></div>
+                            </div>
+                        </div>
+                    </details>
+                </li>
+            @endforeach
+        </ol>
+    </section>
 @endsection

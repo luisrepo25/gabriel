@@ -1,58 +1,106 @@
 @extends('layouts.app')
 
-@section('title', 'Chat')
+@section('title', 'Asistente')
 
 @section('content')
-<div class="chat-layout">
-    <aside class="card chat-side">
+@php
+    $prompts = [
+        ['Evaluar mi riesgo', 'Estudio 2 horas por semana, no tengo materias reprobadas, 4 faltas, saqué 12 en el primer parcial y 13 en el segundo. ¿Voy a aprobar?'],
+        ['Consultar el reglamento', '¿Cuántas recuperaciones puedo dar en una materia?'],
+        ['Empezar con pocos datos', 'Saqué 8 en el primer parcial, ¿estoy en riesgo?'],
+        ['Hábitos de estudio', '¿Cómo me preparo mejor para el segundo parcial?'],
+    ];
+@endphp
+<div class="chat">
+    <aside class="card chat-list" aria-label="Conversaciones">
         <h2>Conversaciones</h2>
-        <a class="btn-link" href="{{ route('chat.index') }}">+ Nueva conversación</a>
-        <ul class="conv-list">
+        <a class="btn btn-ghost" href="{{ route('chat.index') }}">+ Nueva conversación</a>
+        <ul class="convs">
             @forelse ($conversations as $c)
-                <li @class(['active' => $conversation && $conversation->id === $c->id])>
-                    <a href="{{ route('chat.show', $c) }}">{{ $c->title ?: 'Sin título' }}</a>
-                    @if ($c->status->value === 'awaiting_info')
-                        <small class="badge badge-warn">esperando datos</small>
-                    @endif
+                <li>
+                    <a href="{{ route('chat.show', $c) }}" @if ($conversation && $conversation->id === $c->id) aria-current="page" @endif>
+                        <span class="t">{{ $c->title ?: 'Sin título' }}</span>
+                        <span class="small muted">
+                            {{ $c->updated_at?->diffForHumans() }}
+                            @if ($c->status->value === 'awaiting_info') · <span style="color:var(--warn)">esperando datos</span> @endif
+                        </span>
+                    </a>
                 </li>
             @empty
-                <li class="muted">Aún no tienes conversaciones.</li>
+                <li class="small muted" style="padding:.5rem">Aún no tienes conversaciones.</li>
             @endforelse
         </ul>
     </aside>
 
-    <section class="card chat-main">
+    <section class="card chat-panel" aria-label="Chat">
         @if ($conversation)
-            <h2>{{ $conversation->title ?: 'Conversación' }}</h2>
-            <div class="messages">
+            <header class="chat-head">
+                <h2>{{ $conversation->title ?: 'Conversación' }}</h2>
+                @if ($conversation->status->value === 'awaiting_info')
+                    <span class="badge amber">Esperando tus datos</span>
+                @endif
+            </header>
+            <div class="messages" id="messages">
                 @foreach ($conversation->messages as $m)
-                    <div class="msg msg-{{ $m->role->value }}">
-                        <div class="msg-role">{{ $m->role->value === 'user' ? 'Tú' : 'Asistente' }}</div>
-                        <div class="msg-body">{!! nl2br(e($m->content)) !!}</div>
-                        @if ($m->role->value === 'assistant' && $m->producedByRun)
-                            <a class="msg-log" href="{{ route('runs.show', $m->producedByRun->id) }}">ver registro</a>
-                        @endif
-                    </div>
+                    @php $isUser = $m->role->value === 'user'; $run = $isUser ? null : $m->producedByRun; @endphp
+                    <article class="msg {{ $isUser ? 'user' : 'assistant' }}">
+                        <span class="avatar" aria-hidden="true">{{ $isUser ? mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) : 'IA' }}</span>
+                        <div class="bubble">
+                            <span class="sr-only">{{ $isUser ? 'Tú' : 'Asistente' }}:</span>
+                            {!! \App\Support\ChatText::render($m->content) !!}
+                            @if ($run)
+                                <div class="msg-meta">
+                                    <span class="badge {{ \App\Support\Labels::routeTone($run->route) }} plain">{{ \App\Support\Labels::route($run->route) }}</span>
+                                    @if ($run->tool_calls_count > 0)<span>{{ $run->tool_calls_count }} {{ $run->tool_calls_count === 1 ? 'herramienta' : 'herramientas' }}</span>@endif
+                                    <a href="{{ route('runs.show', $run->id) }}">ver registro</a>
+                                </div>
+                            @endif
+                        </div>
+                    </article>
                 @endforeach
+                <div class="typing" role="status"><span class="avatar" aria-hidden="true">IA</span><span class="dots" aria-hidden="true"><span></span><span></span><span></span></span> El asistente está pensando…</div>
             </div>
-            <form method="POST" action="{{ route('chat.send', $conversation) }}">
-                @csrf
-                <label for="message">Tu mensaje</label>
-                <textarea id="message" name="message" rows="3" maxlength="{{ config('agent.max_message_length') }}" required>{{ old('message') }}</textarea>
-                @error('message') <p class="error">{{ $message }}</p> @enderror
-                <button type="submit">Enviar</button>
-            </form>
+            @include('chat.composer', ['action' => route('chat.send', $conversation)])
         @else
-            <h2>Nueva conversación</h2>
-            <p class="muted">Cuéntame tu situación (horas de estudio, reprobadas, faltas y notas de los dos parciales) o pregunta por el reglamento.</p>
-            <form method="POST" action="{{ route('chat.store') }}">
-                @csrf
-                <label for="message">Tu mensaje</label>
-                <textarea id="message" name="message" rows="3" maxlength="{{ config('agent.max_message_length') }}" required>{{ old('message') }}</textarea>
-                @error('message') <p class="error">{{ $message }}</p> @enderror
-                <button type="submit">Enviar</button>
-            </form>
+            <header class="chat-head"><h2>Nueva conversación</h2></header>
+            <div class="messages">
+                <div class="welcome">
+                    <span class="avatar" aria-hidden="true">IA</span>
+                    <div>
+                        <h2>¿En qué te ayudo?</h2>
+                        <p class="muted" style="margin-top:.4rem">Puedo estimar tu riesgo de reprobar a partir de tus datos o responder dudas del reglamento. Elige un ejemplo o escribe el tuyo.</p>
+                    </div>
+                    <div class="prompts">
+                        @foreach ($prompts as [$title, $text])
+                            <a class="prompt" href="{{ route('chat.index', ['prompt' => $text]) }}"><b>{{ $title }}</b>{{ $text }}</a>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="typing" role="status"><span class="avatar" aria-hidden="true">IA</span><span class="dots" aria-hidden="true"><span></span><span></span><span></span></span> El asistente está pensando…</div>
+            </div>
+            @include('chat.composer', ['action' => route('chat.store')])
         @endif
     </section>
 </div>
 @endsection
+
+@push('scripts')
+<script>
+    (function () {
+        var box = document.querySelector('.messages');
+        if (box) box.scrollTop = box.scrollHeight;
+        var form = document.querySelector('form[data-chat]');
+        if (!form) return;
+        form.addEventListener('submit', function () {
+            document.querySelector('.chat-panel').classList.add('is-busy');
+            var button = form.querySelector('button[type=submit]');
+            button.disabled = true;
+            button.textContent = 'Enviando…';
+            if (box) box.scrollTop = box.scrollHeight;
+        });
+        form.querySelector('textarea').addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+        });
+    })();
+</script>
+@endpush

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\AgentRoute;
 use App\Enums\AgentRunStatus;
+use App\Enums\UserRole;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -29,6 +30,19 @@ class AgentRun extends Model
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Ejecuciones que puede ver un usuario: admin y tutor ven todas;
+     * el estudiante solo las de sus propias conversaciones.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<AgentRun>  $query
+     */
+    public function scopeVisibleTo($query, User $user): void
+    {
+        if ($user->role === UserRole::Student) {
+            $query->whereHas('conversation', fn ($q) => $q->where('user_id', $user->id));
+        }
     }
 
     public function conversation(): BelongsTo

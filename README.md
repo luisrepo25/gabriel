@@ -6,25 +6,44 @@ Aplicación web en **Laravel 13** con un modelo de clasificación (aprueba / rep
 
 ## Requisito único
 
-**Docker Desktop.** No hace falta instalar PHP, Composer ni PostgreSQL: todo corre en contenedores y todos los comandos se ejecutan con `docker compose exec app ...`.
+**Docker Desktop** (con Docker Compose v2) y **Git**. No hace falta instalar PHP, Composer ni PostgreSQL: todo corre en contenedores y todos los comandos se ejecutan con `docker compose exec app ...`.
 
-## Puesta en marcha
+Antes de empezar comprueba que los puertos **8000** (aplicación) y **5433** (PostgreSQL) estén libres.
+
+## Puesta en marcha (paso a paso)
 
 ```bash
-# 1. Configuración (una sola vez)
-cp .env.example .env          # en Windows PowerShell: Copy-Item .env.example .env
-#    Edita .env: PREDICTION_API_TOKEN y los datos del LLM (ver "Configuración del LLM")
+# 0. Clonar el proyecto
+git clone https://github.com/luisrepo25/gabriel.git
+cd gabriel
 
-# 2. Levantar los contenedores (app en :8000 y PostgreSQL en :5433)
+# 1. Crear tu configuración local (el .env no se sube a GitHub)
+cp .env.example .env                  # PowerShell: Copy-Item .env.example .env
+```
+
+Abre `.env` y completa **tres** cosas (el resto ya viene listo):
+
+| Variable | Qué poner |
+| --- | --- |
+| `PREDICTION_API_TOKEN` | Cualquier texto largo, por ejemplo `mi-token-secreto-123` |
+| `LLM_MODEL` | `openai/gpt-oss-120b` |
+| `LLM_API_KEYS` | Tu clave de Groq (o varias separadas por coma). Pídela en <https://console.groq.com> |
+
+```bash
+# 2. Levantar los contenedores
 docker compose up -d --build
-docker compose exec app php artisan key:generate
 
-# 3. Base de datos, modelo y reglamento
+# 3. Esperar a que termine "composer install" (1 a 3 minutos la primera vez).
+#    Cuando veas "Server running on [http://0.0.0.0:8000]" presiona Ctrl+C:
+docker compose logs -f app
+
+# 4. Clave de la aplicación, base de datos, modelo y reglamento (en este orden)
+docker compose exec app php artisan key:generate
 docker compose exec app php artisan migrate:fresh --seed   # esquema + datos de demostración
 docker compose exec app php artisan ml:train               # entrena y activa el modelo de riesgo
 docker compose exec app php artisan docs:ingest            # carga el reglamento y las guías
 
-# 4. Reiniciar para que tome el .env y abrir la aplicación
+# 5. Reiniciar para que el servidor lea el .env
 docker compose restart app
 ```
 
@@ -35,6 +54,16 @@ Abre <http://localhost:8000> e inicia sesión con un usuario de demostración (c
 | `estudiante@demo.test` | student | Su chat y sus propios registros |
 | `tutor@demo.test` | tutor | Todos los registros del agente |
 | `admin@demo.test` | admin | Todos los registros del agente |
+
+> **En Linux o macOS** si los archivos creados quedan como root, levanta con `UID=$(id -u) GID=$(id -g) docker compose up -d --build`. En Windows no hace falta.
+
+### Comprobar que todo quedó bien
+
+```bash
+docker compose exec app php artisan test    # debe terminar sin fallos (usa su propia base, no toca la tuya)
+```
+
+Luego entra a **Asistente**, elige un ejemplo y envía el mensaje: debe responder con el resultado del modelo y la sección del reglamento citada.
 
 ## Configuración del LLM
 
@@ -49,12 +78,13 @@ PREDICTION_API_TOKEN=un-token-cualquiera
 AGENT_MAX_TOOL_CALLS=3
 ```
 
-Después de cambiar el `.env`: `docker compose restart app`. Las pruebas automáticas no necesitan claves (simulan el LLM).
+Con Groq, `LLM_BASE_URL` ya viene configurada. Después de cambiar el `.env`: `docker compose restart app`. Las pruebas automáticas no necesitan claves (simulan el LLM).
 
 ## Qué hay en la aplicación
 
 | Ruta | Para qué sirve |
 | --- | --- |
+| `/` | Inicio: resumen de ejecuciones, accesos a cada apartado y modelo activo. |
 | `/chat` | Conversación con el agente. Bajo cada respuesta hay un enlace «ver registro». |
 | `/runs` y `/runs/{id}` | Registro de cada ejecución: ruta elegida, estado, herramientas y cada paso con su entrada y salida. |
 | `/predictions` | Formulario del modelo de predicción (el «proyecto raíz»). |
@@ -98,6 +128,11 @@ docker compose down -v && docker compose up -d               # empezar la base d
 ```
 
 ## Solución de problemas
+
+- **`key:generate` falla con «Could not open input file: artisan» o falta `vendor`:** el contenedor aún instala dependencias. Espera a ver «Server running» en `docker compose logs -f app`.
+- **El puerto 8000 o 5433 está ocupado:** apaga lo que lo usa, o cambia el puerto de la izquierda en `docker-compose.yml` (por ejemplo `"8001:8000"`).
+- **`could not translate host name "db"` al migrar:** la base aún arranca; espera unos segundos y repite. Si persiste: `docker compose down -v && docker compose up -d`.
+- **La app abre pero el chat dice «401» o «sin clave»:** falta `PREDICTION_API_TOKEN` o `LLM_API_KEYS` en `.env`; complétalos y `docker compose restart app`.
 
 - **El agente responde que no puede conectarse al modelo de lenguaje:** revisa `LLM_*` en `.env` y reinicia (`docker compose restart app`). El detalle técnico está en `/runs`.
 - **«No hay modelo activo» (503):** corre `ml:train`. Los modelos no se versionan; cada integrante entrena el suyo.

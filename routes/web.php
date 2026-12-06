@@ -2,8 +2,9 @@
 
 use App\Http\Controllers\AgentRunController;
 use App\Http\Controllers\Auth\LoginController;
-use App\Http\Controllers\ChatController;
 use App\Http\Controllers\Auth\RegisterController;
+use App\Http\Controllers\ChatController;
+use App\Http\Controllers\HomeController;
 use App\Http\Controllers\PredictionController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,7 +16,7 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware('auth')->group(function () {
-    Route::view('/', 'home')->name('home');
+    Route::get('/', [HomeController::class, 'index'])->name('home');
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
 
     Route::get('/predictions', [PredictionController::class, 'index'])->name('predictions.index');

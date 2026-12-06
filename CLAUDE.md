@@ -187,6 +187,16 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - Correcciones a las notas anteriores detectadas al revisar el código: `AnswerGuard` no bloquea ni reescribe, **completa** la respuesta con el resultado real y la sección si el LLM los omitió (ver Fase 5); `service_error` no es una intención del router, la fija `RiskAssessmentFlow`; en `agent_steps.pattern` existe un cuarto valor `validation` (no es un patrón agéntico) que usan `validate_message`, `validate_features` y `verify_answer`.
 - Se ignoran los temporales de Word (`~$*`) en `.gitignore`. La carpeta `Base/` de la raíz es una copia de los archivos de diseño iniciales (`base-de-datos.md` y el script SQL); los vigentes son `docs/base-de-datos.md` y `database/sql/schema-postgres.sql`.
 
+**Rediseño de la interfaz (posterior a la fase 8)**
+- No se descargaron skills ni paquetes de terceros: se rediseñó con Blade y CSS propio (`public/css/app.css`, con secciones numeradas: tokens, base, shell, componentes, inicio, chat, predicción, registros, acceso, responsive). Tema claro y oscuro (`prefers-color-scheme`), un solo color de acento y colores semánticos aparte (ok, aviso, error, info); en la línea de tiempo de `/runs/{id}` cada patrón tiene su color.
+- Layouts: `layouts/app` (barra lateral con Inicio, Asistente, Predicción y Registros) y `layouts/guest` (login y registro). Parciales en `resources/views/partials/` (`icon`, `pager`); el chat usa `chat/composer`.
+- Inicio (`/`, `HomeController`): resumen de ejecuciones, accesos a cada apartado y modelo activo. Cada rol ve sus cifras: el estudiante solo las suyas (`AgentRun::visibleTo($user)`).
+- `/runs` admite filtros `?route=` y `?status=` (validados con los enums; un valor inválido da error de validación) y pagina de 20 en 20.
+- `App\Support\Labels` traduce rutas, estados, patrones y roles a etiquetas en español (en pantalla se muestra la etiqueta y, en `/runs`, también el valor técnico). `App\Support\ChatText` convierte la respuesta del agente (Markdown mínimo) en HTML seguro: escapa todo primero.
+- El chat acepta `?prompt=` para precargar un ejemplo; hay un poco de JavaScript opcional (bajar al último mensaje, estado «Enviando…», Ctrl+Enter). Sin JavaScript sigue funcionando.
+- Pruebas nuevas: `ChatTextTest`, `DashboardAndFiltersTest` (191 en total).
+- Repositorio: `https://github.com/luisrepo25/gabriel.git`. La carpeta `Base/` se quitó del repositorio y está en `.gitignore` (los vigentes son `docs/base-de-datos.md` y `database/sql/schema-postgres.sql`). El `.gitignore` excluye `.env`, credenciales, modelos entrenados, `vendor` y configuración de editores.
+
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
 - [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
