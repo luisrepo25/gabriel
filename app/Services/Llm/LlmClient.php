@@ -7,7 +7,9 @@ use App\Exceptions\LlmInvalidOutputException;
 use App\Exceptions\LlmRequestException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -17,15 +19,21 @@ use Illuminate\Validation\ValidationException;
  *  - text():  respuesta en texto libre.
  *  - json():  respuesta en JSON validada con el Validator de Laravel.
  *
- * Reintentos: una vez ante fallo de transporte (timeout, 429, 5xx) y una vez ante
- * JSON inválido. Los tokens se suman entre intentos. La clave de API nunca se registra
- * ni aparece en los mensajes de error.
+ * Reintentos: una vez ante fallo de transporte (timeout, 5xx) y una vez ante JSON inválido.
+ * Los tokens se suman entre intentos.
+ *
+ * Varias claves (LLM_API_KEYS): se usan en orden. Si una responde 429 (límite agotado) o
+ * 401/403 (rechazada), queda en descanso en la caché y la misma solicitud pasa a la siguiente.
+ * Las claves nunca se registran ni aparecen en mensajes de error ni en logs.
  */
 class LlmClient
 {
     private const MAX_TRANSPORT_ATTEMPTS = 2;
 
     private const MAX_JSON_ATTEMPTS = 2;
+
+    /** Descanso de una clave rechazada (401/403): no se arregla sola en segundos. */
+    private const REJECTED_KEY_COOLDOWN = 3600;
 
     public function text(string $system, string $user, ?float $temperature = null): LlmResult
     {
@@ -78,7 +86,7 @@ class LlmClient
     }
 
     /**
-     * Una llamada a /chat/completions con reintento de transporte.
+     * Una llamada a /chat/completions: prueba las claves disponibles en orden.
      *
      * @return array{content: string, in: int, out: int, attempts: int}
      */
@@ -98,15 +106,45 @@ class LlmClient
             $payload['response_format'] = ['type' => 'json_object'];
         }
 
+        $keys = $this->availableKeys();
+        $total = count($this->configuredKeys());
+        if ($keys === []) {
+            throw new LlmRequestException($this->exhaustedMessage($total, 'todas están en descanso'));
+        }
+
+        $lastNumber = array_key_last($keys);
         $failure = 'sin respuesta';
+
+        foreach ($keys as $number => $key) {
+            $reply = $this->attemptWithKey($key, $number, $number === $lastNumber, $total, $payload, $failure);
+
+            if ($reply !== null) {
+                return $reply;
+            }
+        }
+
+        throw new LlmRequestException($this->exhaustedMessage($total, $failure));
+    }
+
+    /**
+     * Intenta la llamada con una clave. Devuelve la respuesta, o null si hay que pasar a la
+     * siguiente clave (agotada o rechazada). Lanza LlmRequestException si el fallo no se
+     * arregla cambiando de clave (proveedor caído, petición inválida, etc.).
+     *
+     * @return array{content: string, in: int, out: int, attempts: int}|null
+     */
+    private function attemptWithKey(string $key, int $number, bool $isLast, int $total, array $payload, string &$failure): ?array
+    {
+        $rateLimited = null;
+
         for ($attempt = 1; $attempt <= self::MAX_TRANSPORT_ATTEMPTS; $attempt++) {
             try {
                 $response = Http::baseUrl(rtrim((string) config('llm.base_url'), '/'))
-                    ->withToken((string) config('llm.api_key'))
+                    ->withToken($key)
                     ->acceptJson()
                     ->timeout((int) config('llm.timeout'))
                     ->post('/chat/completions', $payload);
-            } catch (ConnectionException $e) {
+            } catch (ConnectionException) {
                 $failure = 'no se pudo conectar con el proveedor LLM (timeout o red)';
                 $this->pauseBeforeRetry($attempt);
 
@@ -117,15 +155,116 @@ class LlmClient
                 return $this->parse($response, $attempt);
             }
 
-            $failure = "el proveedor LLM respondió HTTP {$response->status()}";
-            // 4xx (salvo 429) no se arregla reintentando: clave inválida, modelo inexistente, etc.
-            if ($response->status() !== 429 && $response->status() < 500) {
-                throw new LlmRequestException($failure.': '.$this->errorDetail($response));
+            $status = $response->status();
+            $failure = "el proveedor LLM respondió HTTP {$status}: ".$this->errorDetail($response);
+
+            if ($status === 429) {
+                if (! $isLast) {
+                    $this->rotate($key, $number, $total, $this->retryAfter($response), 'límite agotado (429)');
+
+                    return null;
+                }
+                // Última clave: un reintento tras una pausa, como con cualquier fallo transitorio.
+                $rateLimited = $response;
+                $this->pauseBeforeRetry($attempt);
+
+                continue;
             }
+
+            if ($status === 401 || $status === 403) {
+                if ($total === 1) {
+                    throw new LlmRequestException($failure);
+                }
+                $this->rotate($key, $number, $total, self::REJECTED_KEY_COOLDOWN, "rechazada ({$status})");
+
+                return null;
+            }
+
+            // Otros 4xx (modelo inexistente, petición inválida): reintentar o cambiar de clave no ayuda.
+            if ($status < 500) {
+                throw new LlmRequestException($failure);
+            }
+
             $this->pauseBeforeRetry($attempt);
         }
 
+        // Se gastaron los intentos con esta clave. Si fue por 429 (última clave), queda en
+        // descanso y pasamos a "agotadas"; cualquier otro fallo es del proveedor, no de la clave.
+        if ($rateLimited !== null && $rateLimited->status() === 429) {
+            $this->rotate($key, $number, $total, $this->retryAfter($rateLimited), 'límite agotado (429)');
+
+            return null;
+        }
+
         throw new LlmRequestException(ucfirst($failure).' tras reintentar.');
+    }
+
+    /** Deja la clave en descanso para que las próximas solicitudes ni la prueben. */
+    private function rotate(string $key, int $number, int $total, int $seconds, string $reason): void
+    {
+        Cache::put($this->cooldownKey($key), time() + $seconds, $seconds);
+
+        // Solo el número de la clave: nunca su valor.
+        Log::warning("LLM: la clave #{$number} de {$total} quedó en descanso {$seconds} s ({$reason}).");
+    }
+
+    /**
+     * Claves configuradas, numeradas desde 1 en el orden de uso.
+     *
+     * @return array<int, string>
+     */
+    private function configuredKeys(): array
+    {
+        $keys = array_values(array_filter((array) config('llm.api_keys'), fn ($k) => is_string($k) && trim($k) !== ''));
+
+        return $keys === [] ? [] : array_combine(range(1, count($keys)), $keys);
+    }
+
+    /** @return array<int, string> las claves que no están en descanso */
+    private function availableKeys(): array
+    {
+        return array_filter(
+            $this->configuredKeys(),
+            fn (string $key) => $key !== '' && ! Cache::has($this->cooldownKey($key)),
+        );
+    }
+
+    private function cooldownKey(string $key): string
+    {
+        return 'llm:key-cooldown:'.substr(hash('sha256', $key), 0, 16);
+    }
+
+    private function retryAfter(Response $response): int
+    {
+        $seconds = (int) ceil((float) $response->header('Retry-After'));
+
+        return min(
+            max($seconds > 0 ? $seconds : (int) config('llm.key_cooldown_default'), 1),
+            (int) config('llm.key_cooldown_max'),
+        );
+    }
+
+    private function exhaustedMessage(int $total, string $detail): string
+    {
+        if ($total === 1) {
+            return 'La clave de API del LLM no está disponible por ahora ('.$detail.'). Espera un momento o agrega otra clave en LLM_API_KEYS.';
+        }
+
+        $soonest = $this->soonestRecoverySeconds();
+
+        return "Todas las claves de API del LLM ({$total}) están agotadas o rechazadas ({$detail})."
+            .($soonest !== null ? " La primera vuelve en unos {$soonest} s." : '')
+            .' Espera un momento o agrega otra clave en LLM_API_KEYS.';
+    }
+
+    private function soonestRecoverySeconds(): ?int
+    {
+        $remaining = array_filter(array_map(
+            fn (string $key) => ($until = Cache::get($this->cooldownKey($key))) ? max(1, (int) $until - time()) : null,
+            $this->configuredKeys(),
+        ));
+
+        return $remaining === [] ? null : min($remaining);
     }
 
     /** @return array{content: string, in: int, out: int, attempts: int} */
@@ -169,14 +308,16 @@ class LlmClient
 
     private function assertConfigured(): void
     {
-        $missing = array_filter([
-            'LLM_BASE_URL' => config('llm.base_url'),
-            'LLM_MODEL' => config('llm.model'),
-            'LLM_API_KEY' => config('llm.api_key'),
-        ], fn ($value) => blank($value));
+        $hasKey = array_filter((array) config('llm.api_keys'), fn ($k) => is_string($k) && trim($k) !== '') !== [];
+
+        $missing = array_keys(array_filter([
+            'LLM_BASE_URL' => blank(config('llm.base_url')),
+            'LLM_MODEL' => blank(config('llm.model')),
+            'LLM_API_KEYS (o LLM_API_KEY)' => ! $hasKey,
+        ]));
 
         if ($missing !== []) {
-            throw new LlmConfigurationException('Falta configurar el LLM en .env: '.implode(', ', array_keys($missing)).'.');
+            throw new LlmConfigurationException('Falta configurar el LLM en .env: '.implode(', ', $missing).'.');
         }
     }
 

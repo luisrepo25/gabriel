@@ -21,7 +21,9 @@ class LlmClientTest extends TestCase
             'llm.provider' => 'groq',
             'llm.base_url' => 'https://llm.test/v1',
             'llm.model' => 'modelo-de-prueba',
-            'llm.api_key' => 'clave-secreta-123',
+            'llm.api_keys' => ['clave-secreta-123'],
+            'llm.key_cooldown_default' => 60,
+            'llm.key_cooldown_max' => 86400,
             'llm.timeout' => 5,
             'llm.retry_delay_ms' => 0,
         ]);
@@ -190,10 +192,193 @@ class LlmClientTest extends TestCase
         app(LlmClient::class)->text('s', 'u');
     }
 
+    // ---- Rotación de varias claves (LLM_API_KEYS) ----
+
+    private function useKeys(string ...$keys): void
+    {
+        config(['llm.api_keys' => $keys]);
+    }
+
+    private function usedKeys(): array
+    {
+        return Http::recorded()->map(fn (array $pair) => $pair[0]->header('Authorization')[0] ?? null)->values()->all();
+    }
+
+    public function test_first_key_is_used_while_it_works(): void
+    {
+        $this->useKeys('clave-1', 'clave-2', 'clave-3');
+        Http::fake(['llm.test/*' => Http::response($this->completion('ok'))]);
+
+        app(LlmClient::class)->text('s', 'u');
+        app(LlmClient::class)->text('s', 'u');
+
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-1'], $this->usedKeys());
+    }
+
+    public function test_exhausted_key_passes_to_the_next_one_in_the_same_request(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push(['error' => ['message' => 'Rate limit reached for tokens per day']], 429, ['Retry-After' => '30'])
+            ->push($this->completion('respondió la segunda', 11, 6)),
+        ]);
+
+        $result = app(LlmClient::class)->text('s', 'u');
+
+        $this->assertSame('respondió la segunda', $result->content);
+        $this->assertSame(11, $result->tokensIn);
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-2'], $this->usedKeys());
+    }
+
+    public function test_exhausted_key_stays_in_cooldown_for_later_requests(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push([], 429, ['Retry-After' => '30'])
+            ->push($this->completion('uno'))
+            ->push($this->completion('dos')),
+        ]);
+
+        app(LlmClient::class)->text('s', 'u');
+        app(LlmClient::class)->text('s', 'u');
+
+        // La segunda solicitud ya no prueba la clave 1.
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-2', 'Bearer clave-2'], $this->usedKeys());
+    }
+
+    public function test_cooldown_ends_and_the_first_key_is_used_again(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push([], 429, ['Retry-After' => '30'])
+            ->push($this->completion('uno'))
+            ->push($this->completion('dos')),
+        ]);
+
+        app(LlmClient::class)->text('s', 'u');
+        $this->travel(31)->seconds();
+        app(LlmClient::class)->text('s', 'u');
+
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-2', 'Bearer clave-1'], $this->usedKeys());
+    }
+
+    public function test_cooldown_without_retry_after_uses_the_default(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        config(['llm.key_cooldown_default' => 120]);
+        Http::fake(['llm.test/*' => Http::sequence()->push([], 429)->push($this->completion('uno'))->push($this->completion('dos'))]);
+
+        app(LlmClient::class)->text('s', 'u');
+        $this->travel(100)->seconds();
+        app(LlmClient::class)->text('s', 'u');
+
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-2', 'Bearer clave-2'], $this->usedKeys());
+    }
+
+    public function test_rejected_key_is_skipped(): void
+    {
+        $this->useKeys('clave-mala', 'clave-buena');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push(['error' => ['message' => 'Invalid API Key']], 401)
+            ->push($this->completion('ok')),
+        ]);
+
+        $this->assertSame('ok', app(LlmClient::class)->text('s', 'u')->content);
+        $this->assertSame(['Bearer clave-mala', 'Bearer clave-buena'], $this->usedKeys());
+    }
+
+    public function test_rotation_works_for_json_calls_too(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push([], 429)
+            ->push($this->completion('{"query": "tutoría or riesgo"}')),
+        ]);
+
+        $result = app(LlmClient::class)->json('s', 'u', Prompts::querySchema());
+
+        $this->assertSame('tutoría or riesgo', $result->data['query']);
+    }
+
+    public function test_all_keys_exhausted_fails_clearly_and_mentions_recovery_time(): void
+    {
+        $this->useKeys('clave-1', 'clave-2', 'clave-3');
+        Http::fake(['llm.test/*' => Http::response(['error' => ['message' => 'limit']], 429, ['Retry-After' => '45'])]);
+
+        try {
+            app(LlmClient::class)->text('s', 'u');
+            $this->fail('Debió lanzar LlmRequestException');
+        } catch (LlmRequestException $e) {
+            $this->assertStringContainsString('(3)', $e->getMessage());
+            $this->assertStringContainsString('agotadas', $e->getMessage());
+            $this->assertStringContainsString('vuelve en unos', $e->getMessage());
+            foreach (['clave-1', 'clave-2', 'clave-3'] as $key) {
+                $this->assertStringNotContainsString($key, $e->getMessage());
+            }
+        }
+
+        // Cada clave se probó una vez (la última, con su reintento).
+        $this->assertCount(4, $this->usedKeys());
+    }
+
+    public function test_when_every_key_is_resting_no_request_is_made(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::response([], 429, ['Retry-After' => '45'])]);
+
+        try {
+            app(LlmClient::class)->text('s', 'u');
+        } catch (LlmRequestException) {
+        }
+        $sentBefore = count($this->usedKeys());
+
+        try {
+            app(LlmClient::class)->text('s', 'u');
+            $this->fail('Debió lanzar LlmRequestException');
+        } catch (LlmRequestException $e) {
+            $this->assertStringContainsString('en descanso', $e->getMessage());
+        }
+
+        $this->assertCount($sentBefore, $this->usedKeys(), 'No debe hacer peticiones si todas las claves descansan.');
+    }
+
+    public function test_provider_errors_do_not_burn_keys(): void
+    {
+        $this->useKeys('clave-1', 'clave-2');
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push(['error' => ['message' => 'caído']], 503)
+            ->push(['error' => ['message' => 'caído']], 503)
+            ->push($this->completion('ok')),
+        ]);
+
+        try {
+            app(LlmClient::class)->text('s', 'u');
+        } catch (LlmRequestException) {
+        }
+
+        // Un 5xx es del proveedor, no de la clave: ninguna queda en descanso.
+        app(LlmClient::class)->text('s', 'u');
+        $this->assertSame(['Bearer clave-1', 'Bearer clave-1', 'Bearer clave-1'], $this->usedKeys());
+    }
+
+    public function test_keys_are_parsed_from_the_environment(): void
+    {
+        $_SERVER['LLM_API_KEYS'] = ' k1 , k2,,k3 ';
+        $_SERVER['LLM_API_KEY'] = 'k2';
+
+        try {
+            $config = require config_path('llm.php');
+        } finally {
+            unset($_SERVER['LLM_API_KEYS'], $_SERVER['LLM_API_KEY']);
+        }
+
+        $this->assertSame(['k1', 'k2', 'k3'], $config['api_keys']);
+    }
+
     public function test_missing_configuration_fails_before_any_request(): void
     {
         Http::fake();
-        config(['llm.api_key' => null, 'llm.model' => '']);
+        config(['llm.api_keys' => [], 'llm.model' => '']);
 
         try {
             app(LlmClient::class)->text('s', 'u');
