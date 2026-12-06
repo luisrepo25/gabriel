@@ -11,6 +11,8 @@
         <a class="brand" href="{{ route('home') }}">{{ config('app.name') }}</a>
         <nav>
             @auth
+                <a href="{{ route('chat.index') }}">Chat</a>
+                <a href="{{ route('runs.index') }}">Registros</a>
                 <a href="{{ route('predictions.index') }}">Predicción</a>
                 <span class="user">{{ auth()->user()->name }}</span>
                 <form method="POST" action="{{ route('logout') }}" class="inline">

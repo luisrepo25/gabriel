@@ -99,7 +99,8 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 | 3. Infraestructura del agente | hecha | `fase 3: infraestructura del agente` |
 | 4. Patrón Router y especialistas | hecha | `fase 4: router de intenciones y orquestador` |
 | 5. Patrón Prompt chaining | hecha | `fase 5: prompt chaining, herramientas y reglamento` |
-| 6 a 8 | pendientes (siguiente: fase 6) | |
+| 6. Interfaz web | hecha | `fase 6: interfaz web del chat y registros` |
+| 7 a 8 | pendientes (siguiente: fase 7) | |
 
 ### Notas para el colaborador (decisiones y cosas no obvias)
 
@@ -161,6 +162,13 @@ Trabaja **una fase a la vez**. Al terminar cada fase: corre las pruebas, marca s
 - `AnswerGuard` revisa que la respuesta redactada no contradiga el resultado real del modelo ni cite una sección que no se recuperó.
 - Pruebas: `RiskAssessmentFlowTest`, `RegulationQueryFlowTest`, `SearchDocsToolTest`, `PredictRiskToolTest`, `IngestDocumentsTest`, `AnswerGuardTest` (171 pruebas en total). Nota: `jsonb` no conserva el orden de las claves y un segundo `Http::fake()` no reemplaza al primero (usa `Http::sequence()`).
 
+**Fase 6**
+- Rutas (todas con login): `GET/POST /chat` (lista y nueva conversación con su primer mensaje), `GET/POST /chat/{conversation}` (ver y enviar mensaje), `GET /runs` y `GET /runs/{id}`. Sin JavaScript: cada mensaje es un POST y la respuesta tarda lo que tarden las llamadas al LLM (unos segundos).
+- `ChatController` pasa cada mensaje por `AgentOrchestrator::ask()`. Cada usuario solo ve sus conversaciones (las de otros dan 404). `ChatMessageRequest` valida 1 a 1000 caracteres antes de tocar el agente (el orquestador igual revalida).
+- Bajo cada respuesta del asistente hay un enlace "ver registro" a `/runs/{id}` (usa `Message::producedByRun`).
+- `/runs`: tabla con ruta, estado, herramientas, tokens y fecha. `/runs/{id}`: metadatos, mensaje, respuesta y cada `agent_step` plegable (patrón, tipo, estado, ms, tokens, entrada y salida en JSON; los pasos con error vienen abiertos y los de predicción muestran la fila de `predictions`). Visibilidad: admin y tutor ven todas las ejecuciones; el estudiante solo las de sus conversaciones.
+- Pruebas: `ChatAndRunsTest` (179 pruebas en total). Estilos nuevos al final de `public/css/app.css`.
+
 ### Fase 0: Arranque con Docker
 Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PHP, extensiones, Composer y PostgreSQL. No se instala PHP ni Postgres en la máquina.
 - [x] Copiar al repo `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh` y `database/sql/schema-postgres.sql`.
@@ -209,9 +217,9 @@ Todo se corre dentro de Docker para que Luis y su colaborador tengan el mismo PH
 - [x] Manejo de error del servicio → ruta `service_error` con mensaje claro.
 
 ### Fase 6: Interfaz web
-- [ ] `/chat`: lista de conversaciones y chat (formulario POST simple, sin JavaScript obligatorio).
-- [ ] `/runs` y `/runs/{id}`: tabla con ruta, estado y herramientas, y detalle paso a paso de `agent_steps`. Esta vista se usa en la defensa.
-- [ ] Mostrar en cada respuesta del agente un enlace "ver registro".
+- [x] `/chat`: lista de conversaciones y chat (formulario POST simple, sin JavaScript obligatorio).
+- [x] `/runs` y `/runs/{id}`: tabla con ruta, estado y herramientas, y detalle paso a paso de `agent_steps`. Esta vista se usa en la defensa.
+- [x] Mostrar en cada respuesta del agente un enlace "ver registro".
 
 ### Fase 7: Pruebas y evidencias
 - [ ] `php artisan agent:test-cases`: ejecuta los 5 casos de `test_cases`, guarda resultado observado, `agent_run_id` y `passed`.
